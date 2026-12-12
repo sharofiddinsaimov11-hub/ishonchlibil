@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IshonchliBil</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 text-gray-800 p-4 font-sans">
+
+    <div class="max-w-md mx-auto">
+        <!-- Sarlavha -->
+        <div class="flex items-center justify-between mb-4">
+            <h1 class="text-xl font-bold text-blue-700">🤝 IshonchliBil</h1>
+            <button onclick="toggleForm()" class="bg-blue-600 hover:bg-blue-700 text-white text-sm px-3 py-1.5 rounded-lg shadow">
+                + Mening profilim
+            </button>
+        </div>
+
+        <!-- Xabar bildirishnomasi -->
+        <div id="toast" class="hidden mb-3 p-3 rounded-xl text-sm font-medium bg-blue-50 text-blue-800 border border-blue-200"></div>
+
+        <!-- Profil to'ldirish oynasi -->
+        <div id="profileForm" class="hidden bg-white p-4 rounded-xl shadow mb-4 border border-blue-100">
+            <h2 class="font-semibold mb-2 text-gray-700">Ma'lumotlaringizni kiriting</h2>
+            <input id="profession" type="text" placeholder="Kasbingiz / Sohangiz (masalan: Quruvchi, Shifokor)" class="w-full p-2 border rounded mb-2 text-sm">
+            <textarea id="can_offer" placeholder="Men nima qilib bera olaman? (Xizmat yoki yordam)" class="w-full p-2 border rounded mb-2 text-sm" rows="2"></textarea>
+            <textarea id="needs" placeholder="Menga kim yoki nima kerak?" class="w-full p-2 border rounded mb-3 text-sm" rows="2"></textarea>
+            <button onclick="saveProfile()" class="w-full bg-green-600 hover:bg-green-700 text-white py-2 rounded-lg font-medium text-sm">
+                Saqlash va e'lon qilish
+            </button>
+        </div>
+
+        <!-- Qidiruv -->
+        <input id="searchInput" oninput="loadUsers()" type="text" placeholder="🔍 Soha, xizmat yoki ism bo'yicha qidirish..." class="w-full p-3 rounded-xl border border-gray-300 shadow-sm mb-4 text-sm focus:outline-none focus:border-blue-500">
+
+        <!-- Mutaxassislar ro'yxati -->
+        <div id="usersList" class="space-y-3"></div>
+    </div>
+
+    <script>
+        const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+        if (tg) {
+            tg.expand();
+        }
+
+        // Brauzerda test qilganda har sahifada unikal test ID beramiz, Telegram ichida esa real user.id olinadi
+        let fallbackId = sessionStorage.getItem("ishonchlibil_test_id");
+        if (!fallbackId) {
+            fallbackId = "test_" + Math.random().toString(36).substring(2, 8);
+            sessionStorage.setItem("ishonchlibil_test_id", fallbackId);
+        }
+
+        const user = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) ? tg.initDataUnsafe.user : {
+            id: fallbackId,
+            first_name: "Mehmon Foydalanuvchi",
+            last_name: "",
+            username: "mehmon"
+        };
+
+        function showToast(msg, isError = false) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.className = `mb-3 p-3 rounded-xl text-sm font-medium border ${
+                isError
+                    ? 'bg-red-50 text-red-700 border-red-200'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+            }`;
+            toast.classList.remove('hidden');
+            setTimeout(() => toast.classList.add('hidden'), 3000);
+        }
+
+        function toggleForm() {
+            document.getElementById('profileForm').classList.toggle('hidden');
+        }
+
+        async function saveProfile() {
+            const payload = {
+                tg_id: user.id,
+                full_name: `${user.first_name || ''} ${user.last_name || ''}`.trim() || "Foydalanuvchi",
+                username: user.username || '',
+                profession: document.getElementById('profession').value,
+                can_offer: document.getElementById('can_offer').value,
+                needs: document.getElementById('needs').value
+            };
+
+            const res = await fetch('/api/profile', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(payload)
+            });
+
+            if (res.ok) {
+                toggleForm();
+                showToast("Profilingiz saqlandi!");
+                loadUsers();
+            } else {
+                showToast("Saqlashda xatolik yuz berdi.", true);
+            }
+        }
+
+        async function trustUser(targetId) {
+            const res = await fetch(`/api/trust/${encodeURIComponent(targetId)}`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ from_tg_id: user.id })
+            });
+            const data = await res.json();
+            if (res.ok) {
+                showToast(data.message || "Ishonch bildirildi!");
+                loadUsers();
+            } else {
+                showToast(data.message || "Ishonch bildirib bo‘lmadi.", true);
+            }
+        }
+
+        function shareUser(name, profession, offer) {
+            const text = `🤝 IshonchliBil tavsiyasi:\n👤 ${name} (${profession || 'Mutaxassis'})\n💡 Yordam/Xizmat: ${offer || '-'}`;
+            const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(window.location.href)}&text=${encodeURIComponent(text)}`;
+            if (tg && tg.openTelegramLink) {
+                tg.openTelegramLink(shareUrl);
+            } else {
+                window.open(shareUrl, '_blank');
+            }
+        }
+
+        async function loadUsers() {
+            const q = document.getElementById('searchInput').value;
+            const res = await fetch(`/api/users?q=${encodeURIComponent(q)}`);
+            const users = await res.json();
+            const list = document.getElementById('usersList');
+
+            if (users.length === 0) {
+                list.innerHTML = `<p class="text-center text-gray-500 text-sm py-6">Hozircha mutaxassislar topilmadi. Birinchi bo'lib qo'shiling!</p>`;
+                return;
+            }
+
+            list.innerHTML = users.map(u => `
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-200">
+                    <div class="flex justify-between items-start gap-2">
+                        <div>
+                            <h3 class="font-bold text-gray-900">${u.full_name}</h3>
+                            <span class="inline-block bg-blue-50 text-blue-700 text-xs px-2 py-0.5 rounded mt-0.5">${u.profession || 'Soha ko‘rsatilmagan'}</span>
+                        </div>
+                        <span class="text-xs font-semibold bg-amber-100 text-amber-800 px-2.5 py-1 rounded-full whitespace-nowrap">
+                            ⭐ ${u.trust_count} ishonch
+                        </span>
+                    </div>
+                    <p class="text-sm text-gray-700 mt-2"><strong>Taklif:</strong> ${u.can_offer || '-'}</p>
+                    ${u.needs ? `<p class="text-xs text-gray-500 mt-1"><strong>Kerak:</strong> ${u.needs}</p>` : ''}
+                    <div class="mt-3 pt-2.5 border-t flex flex-wrap gap-2 justify-between items-center">
+                        <div class="flex gap-2">
+                            <button onclick="trustUser('${u.tg_id}')" class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-800 px-3 py-1.5 rounded-lg font-medium">
+                                👍 Ishonch
+                            </button>
+                            <button onclick="shareUser('${(u.full_name || '').replace(/'/g, "\\'")}', '${(u.profession || '').replace(/'/g, "\\'")}', '${(u.can_offer || '').replace(/'/g, "\\'")}')" class="text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-3 py-1.5 rounded-lg font-medium">
+                                📤 Tavsiya
+                            </button>
+                        </div>
+                        ${u.username ? `<a href="https://t.me/${u.username}" target="_blank" class="text-xs bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg font-medium">Bog‘lanish</a>` : ''}
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        loadUsers();
+    </script>
+</body>
+</html>
